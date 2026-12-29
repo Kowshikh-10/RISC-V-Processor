@@ -962,6 +962,23 @@ endmodule
 
 module pipeline(input clk, reset);
 
+// SIGNALS THAT COME BACK FROM LATER STAGES (declared before their first use)
+
+wire bp_predict_taken;
+wire misprediction;
+wire [63:0] addr_jump;
+
+wire ID_EX_MemRead;
+wire [4:0] ID_EX_rd;
+
+wire [63:0] EX_MEM_alu_result;
+wire [4:0] EX_MEM_rd, EX_MEM_rs2;
+wire EX_MEM_RegWrite, EX_MEM_MemRead, EX_MEM_MemWrite;
+
+wire [4:0] MEM_WB_rd;
+wire MEM_WB_RegWrite;
+wire [63:0] write_back_data;
+
 // IF STAGE
 
 wire [63:0] pc_current;
@@ -1101,8 +1118,8 @@ control_mux CMUX(
 
 
 wire [63:0] ID_EX_pc, ID_EX_reg1, ID_EX_reg2, ID_EX_imm;
-wire [4:0] ID_EX_rs1, ID_EX_rs2, ID_EX_rd;
-wire ID_EX_RegWrite, ID_EX_MemRead, ID_EX_MemWrite, ID_EX_MemtoReg;
+wire [4:0] ID_EX_rs1, ID_EX_rs2;
+wire ID_EX_RegWrite, ID_EX_MemWrite, ID_EX_MemtoReg;
 wire ID_EX_ALUSrc, ID_EX_Branch;
 wire [1:0] ID_EX_ALUOp;
 wire [2:0] ID_EX_funct3;
@@ -1234,11 +1251,8 @@ alu_64_bit ALU(
 // EX/MEM REGISTER
 
 
-wire [63:0] EX_MEM_alu_result;
 wire [63:0] EX_MEM_write_data;
-wire [4:0] EX_MEM_rd;
-wire [4:0] EX_MEM_rs2;
-wire EX_MEM_RegWrite, EX_MEM_MemRead, EX_MEM_MemWrite, EX_MEM_MemtoReg;
+wire EX_MEM_MemtoReg;
 
 EX_MEM EXMEM(
     .clk(clk),
@@ -1297,8 +1311,7 @@ DataMem DM(
 
 wire [63:0] MEM_WB_mem_data;
 wire [63:0] MEM_WB_alu_result;
-wire [4:0] MEM_WB_rd;
-wire MEM_WB_RegWrite, MEM_WB_MemtoReg;
+wire MEM_WB_MemtoReg;
 
 MEM_WB MEMWB(
     .clk(clk),
@@ -1319,8 +1332,6 @@ MEM_WB MEMWB(
 
 // WRITEBACK
 
-
-wire [63:0] write_back_data;
 
 multiplexer WBMUX(
     .I1(MEM_WB_alu_result),
@@ -1369,15 +1380,18 @@ branch_forward_mux BFB(
 
 
 wire actual_taken = Branch_c & (branch_rs1 == branch_rs2);
-wire misprediction = !ControlMux & (
+
+// Redirect the fetch if the prediction had the wrong direction, the wrong target
+// (branches can share a buffer entry), or was made for a non-branch instruction
+assign misprediction = !ControlMux & (
     (Branch_c & (IF_ID_predicted_taken != actual_taken)) |
+    (IF_ID_predicted_taken & actual_taken & (pc_current != addr_jump)) |
     (!Branch_c & IF_ID_predicted_taken)
 );
 
 assign IF_ID_Flush = misprediction;
 
 wire [63:0] imm_shifted;
-wire [63:0] addr_jump;
 
 sll BSLL(
     .r1(imm),
@@ -1396,7 +1410,6 @@ adder_4 BRPC4(
     .pc_out(IF_ID_pc_plus4)
 );
 
-wire bp_predict_taken;
 wire [63:0] bp_predicted_target;
 
 branch_predictor BP(
